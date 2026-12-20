@@ -124,4 +124,8 @@ arm_before("std/src/sys/paths/mod.rs", '    target_os = "motor" => {\n',
 edit("std/src/sys/path/unix.rs", 'target_os = "hermit", target_os = "wasi", target_os = "motor"',
      'target_os = "hermit", target_os = "wasi", target_os = "motor", target_os = "metallium"')
 
+# --- TCP, UDP and names, through the program's network session ---
+arm_before("std/src/sys/net/connection/mod.rs", '    target_os = "motor" => {\n',
+           '    target_os = "metallium" => {\n        mod metallium;\n        pub use metallium::*;\n    }\n')
+
 print(f"patch-std: {len(done)} edits in {len(set(done))} files")
