@@ -1,0 +1,38 @@
+{
+  "arch": "aarch64",
+  "os": "metallium",
+  "vendor": "unknown",
+  "llvm-target": "aarch64-unknown-none",
+  "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+  "target-pointer-width": 64,
+  "max-atomic-width": 128,
+  "features": "+v8a,+strict-align,+neon",
+  "disable-redzone": true,
+  "default-uwtable": true,
+  "linker": "rust-lld",
+  "linker-flavor": "gnu-lld",
+  "panic-strategy": "abort",
+  "relocation-model": "pic",
+  "position-independent-executables": true,
+  "static-position-independent-executables": true,
+  "crt-objects-fallback": "false",
+  "has-thread-local": false,
+  "executables": true,
+  "pre-link-args": {
+    "gnu-lld": [
+      "--fix-cortex-a53-843419",
+      "--no-dynamic-linker",
+      "-znorelro"
+    ]
+  },
+  "link-script": "/* Position-independent programs (ET_DYN, linked at 0; the kernel picks the base, the loader applies the relative\n   relocations). Read-only and writable parts are on pages of their own, as the loader requires. */\nENTRY(_start)\nSECTIONS\n{\n    . = 0;\n    .dynsym : { *(.dynsym) }\n    .dynstr : { *(.dynstr) }\n    .gnu.hash : { *(.gnu.hash) }\n    .hash : { *(.hash) }\n    .rela.dyn : { *(.rela.dyn) }\n    .text : { *(.text._start) *(.text .text.*) }\n    .rodata : { *(.rodata .rodata.*) }\n    . = ALIGN(4096);\n    .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }\n    .dynamic : { *(.dynamic) }\n    .got : { *(.got .got.plt) }\n    .data : { *(.data .data.*) }\n    .bss : { *(.bss .bss.*) *(COMMON) }\n    . = ALIGN(4096);\n    /DISCARD/ : { *(.eh_frame*) *(.comment) *(.note*) *(.programname) }\n}\n",
+  "stack-probes": {
+    "kind": "inline"
+  },
+  "metadata": {
+    "description": "MetalliumOS programs: ARM64, FP and NEON, position-independent, with std",
+    "host_tools": false,
+    "std": true,
+    "tier": 3
+  }
+}

@@ -1,0 +1,213 @@
+//! The std port's end-to-end check, run by the kernel's QEMU suite. Started as `stdcheck one two` with `K=V` in its
+//! environment, `first\nsecond\n` on standard input and an allowance of 8 threads. Exit code 0: everything held; otherwise
+//! section * 100 + the number of the check that did not (and a line on standard error says which).
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::{BufRead, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock, RwLock};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+macro_rules! check {
+    ($sect:expr, $n:expr, $cond:expr) => {
+        if !$cond {
+            eprintln!("stdcheck: check {} of section {} failed: {}", $n, $sect, stringify!($cond));
+            return Err($sect * 100 + $n);
+        }
+    };
+}
+
+type R = Result<(), i32>;
+
+fn heap() -> R {
+    let v: Vec<u64> = (0..200_000u64).map(|i| i.wrapping_mul(0x9E37_79B9)).collect();
+    check!(1, 1, v.iter().enumerate().all(|(i, &x)| x == (i as u64).wrapping_mul(0x9E37_79B9)));
+    let mut m = BTreeMap::new();
+    for i in 0..5000 {
+        m.insert(format!("key{i:05}"), vec![i as u8; i % 64]);
+    }
+    check!(1, 2, m.len() == 5000 && m["key04999"].len() == 4999 % 64);
+    let mut h: HashMap<String, usize> = HashMap::new();
+    for w in "a b c a b a".split(' ') {
+        *h.entry(w.into()).or_default() += 1;
+    }
+    check!(1, 3, h["a"] == 3 && h["b"] == 2 && h["c"] == 1);
+    let s: HashSet<u32> = (0..1000).collect();
+    check!(1, 4, s.len() == 1000 && s.contains(&999));
+    let mut q: VecDeque<u32> = VecDeque::new();
+    q.extend(0..10);
+    q.rotate_left(3);
+    check!(1, 5, q.front() == Some(&3));
+    let b: Box<dyn Fn(u32) -> u32> = Box::new(|x| x * 3);
+    check!(1, 6, b(7) == 21);
+    // big allocations and freeing them again (the heap grows; a freed block is used again)
+    let big = vec![0xA5u8; 4 << 20];
+    check!(1, 7, big.iter().all(|&x| x == 0xA5));
+    drop(big);
+    let again = vec![1u8; 2 << 20];
+    check!(1, 8, again.len() == 2 << 20);
+    check!(1, 9, format!("{:>8.3}|{:#x}|{:?}", 3.14159f64, 255, Some("x")) == "   3.142|0xff|Some(\"x\")");
+    println!("stdcheck: heap, collections and formatting ok");
+    Ok(())
+}
+
+fn startup() -> R {
+    let args: Vec<String> = std::env::args().collect();
+    check!(2, 1, args == ["stdcheck", "one", "two"]);
+    check!(2, 2, std::env::var("K").as_deref() == Ok("V"));
+    check!(2, 3, std::env::var("NOT_THERE").is_err());
+    // SAFETY: no other thread is running yet.
+    unsafe { std::env::set_var("NEW", "value") };
+    check!(2, 4, std::env::var("NEW").as_deref() == Ok("value"));
+    unsafe { std::env::remove_var("K") };
+    check!(2, 5, std::env::var("K").is_err() && std::env::vars().any(|(k, _)| k == "NEW"));
+    println!("stdcheck: arguments and environment ok");
+    Ok(())
+}
+
+fn streams() -> R {
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    check!(3, 1, lines.next().and_then(|l| l.ok()).as_deref() == Some("first"));
+    check!(3, 2, lines.next().and_then(|l| l.ok()).as_deref() == Some("second"));
+    // (the lock that `lines` holds must go before standard input is read through another handle)
+    drop(lines);
+    let mut rest = Vec::new();
+    check!(3, 3, std::io::stdin().read_to_end(&mut rest).is_ok() && rest.is_empty());
+    let mut out = std::io::stdout().lock();
+    check!(3, 4, writeln!(out, "stdcheck: a long line through standard output, longer than one call carries: {}", "x".repeat(60)).is_ok());
+    eprintln!("stdcheck: to standard error");
+    println!("stdcheck: streams ok");
+    Ok(())
+}
+
+fn time() -> R {
+    let t0 = Instant::now();
+    thread::sleep(Duration::from_millis(30));
+    let d = t0.elapsed();
+    check!(4, 1, d >= Duration::from_millis(30) && d < Duration::from_secs(5));
+    let t1 = Instant::now();
+    check!(4, 2, t1 > t0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // (QEMU's PL031 gives the real date; a machine without a real-time clock counts from boot)
+    check!(4, 3, now > 0);
+    let x = 2.0f64;
+    check!(4, 4, (x.sqrt() - std::f64::consts::SQRT_2).abs() < 1e-12 && (x.powi(10) - 1024.0).abs() < 1e-9);
+    println!("stdcheck: clocks and floating point ok ({d:?} for a 30 ms sleep)");
+    Ok(())
+}
+
+struct Dropped(Arc<AtomicUsize>);
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+thread_local! {
+    static COUNT: Cell<u32> = const { Cell::new(0) };
+    static ON_EXIT: std::cell::RefCell<Option<Dropped>> = const { std::cell::RefCell::new(None) };
+}
+
+fn threads() -> R {
+    check!(5, 1, thread::available_parallelism().map(|n| n.get() >= 1).unwrap_or(false));
+    // results through join
+    let hs: Vec<_> = (0..4u64).map(|k| thread::spawn(move || (0..100_000u64).map(|i| i * k).sum::<u64>())).collect();
+    let sums: Vec<u64> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    check!(5, 2, sums == (0..4u64).map(|k| k * (99_999 * 100_000 / 2)).collect::<Vec<_>>());
+    // a contended Mutex
+    let n = Arc::new(Mutex::new(0u64));
+    let hs: Vec<_> = (0..4).map(|_| { let n = n.clone(); thread::spawn(move || for _ in 0..20_000 { *n.lock().unwrap() += 1 }) }).collect();
+    hs.into_iter().for_each(|h| h.join().unwrap());
+    check!(5, 3, *n.lock().unwrap() == 80_000);
+    // a Condvar hand-off
+    let pair = Arc::new((Mutex::new(false), Condvar::new()));
+    let p2 = pair.clone();
+    let h = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(20));
+        *p2.0.lock().unwrap() = true;
+        p2.1.notify_one();
+    });
+    let mut ready = pair.0.lock().unwrap();
+    while !*ready {
+        ready = pair.1.wait(ready).unwrap();
+    }
+    drop(ready);
+    h.join().unwrap();
+    // a Condvar wait that times out
+    let (m, c) = (Mutex::new(()), Condvar::new());
+    let t0 = Instant::now();
+    let (_g, to) = c.wait_timeout(m.lock().unwrap(), Duration::from_millis(30)).unwrap();
+    check!(5, 4, to.timed_out() && t0.elapsed() >= Duration::from_millis(30));
+    // channels
+    let (tx, rx) = mpsc::channel();
+    let hs: Vec<_> = (0..3).map(|k| { let tx = tx.clone(); thread::spawn(move || for i in 0..100 { tx.send(k * 1000 + i).unwrap() }) }).collect();
+    drop(tx);
+    let got: Vec<u32> = rx.iter().collect();
+    hs.into_iter().for_each(|h| h.join().unwrap());
+    check!(5, 5, got.len() == 300);
+    // RwLock, Barrier, scoped threads, OnceLock
+    let rw = RwLock::new(vec![1, 2, 3]);
+    let barrier = Barrier::new(3);
+    let once = OnceLock::new();
+    thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                barrier.wait();
+                let _ = rw.read().unwrap().len();
+                once.get_or_init(|| 42);
+            });
+        }
+        s.spawn(|| rw.write().unwrap().push(4));
+    });
+    check!(5, 6, rw.read().unwrap().len() == 4 && once.get() == Some(&42));
+    // thread-locals: separate per thread, and their destructors run when the thread ends
+    COUNT.with(|c| c.set(5));
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let hs: Vec<_> = (0..3).map(|_| {
+        let d = dropped.clone();
+        thread::spawn(move || {
+            COUNT.with(|c| c.set(c.get() + 1));
+            ON_EXIT.with(|e| *e.borrow_mut() = Some(Dropped(d)));
+            COUNT.with(|c| c.get())
+        })
+    }).collect();
+    let counts: Vec<u32> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    check!(5, 7, counts == [1, 1, 1] && COUNT.with(|c| c.get()) == 5);
+    check!(5, 8, dropped.load(Ordering::SeqCst) == 3);
+    // names
+    let h = thread::Builder::new().name("worker".into()).spawn(|| thread::current().name().map(String::from)).unwrap();
+    check!(5, 9, h.join().unwrap().as_deref() == Some("worker"));
+    // more threads than the allowance at once: the extra one is refused with an error, not a crash
+    let stop = Arc::new(AtomicUsize::new(0));
+    let mut held = Vec::new();
+    let mut refused = false;
+    for _ in 0..12 {
+        let stop = stop.clone();
+        match thread::Builder::new().spawn(move || while stop.load(Ordering::Acquire) == 0 { thread::sleep(Duration::from_millis(5)) }) {
+            Ok(h) => held.push(h),
+            Err(_) => {
+                refused = true;
+                break;
+            }
+        }
+    }
+    stop.store(1, Ordering::Release);
+    let n_held = held.len();
+    held.into_iter().for_each(|h| h.join().unwrap());
+    check!(5, 10, refused && n_held == 8);
+    println!("stdcheck: threads, locks, channels and thread-locals ok");
+    Ok(())
+}
+
+fn main() {
+    let sections: [fn() -> R; 5] = [heap, startup, streams, time, threads];
+    for s in sections {
+        if let Err(code) = s() {
+            std::process::exit(code);
+        }
+    }
+    println!("stdcheck: all sections ok");
+}
