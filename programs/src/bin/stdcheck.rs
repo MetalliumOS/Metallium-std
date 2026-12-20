@@ -1,6 +1,7 @@
 //! The std port's end-to-end check, run by the kernel's QEMU suite. Started as `stdcheck one two` with `K=V` in its
 //! environment, `first\nsecond\n` on standard input and an allowance of 8 threads. Exit code 0: everything held; otherwise
-//! section * 100 + the number of the check that did not (and a line on standard error says which).
+//! section * 100 + the number of the check that did not (and a line on standard error says which). With file access it
+//! also works in `/data/stdcheck` (and removes it again); without, it checks that files are refused.
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Read, Write};
@@ -202,8 +203,90 @@ fn threads() -> R {
     Ok(())
 }
 
+fn files() -> R {
+    use std::fs::{self, File, OpenOptions};
+    use std::io::{BufReader, BufWriter, ErrorKind, Seek, SeekFrom};
+    use std::path::Path;
+    fn kind<T>(r: std::io::Result<T>) -> Option<ErrorKind> {
+        r.err().map(|e| e.kind())
+    }
+    check!(6, 1, Path::new("/data/x").is_absolute() && !Path::new("data/x").is_absolute());
+    // the image: read-only
+    let me = fs::metadata("/system/bin/stdcheck");
+    check!(6, 2, me.as_ref().is_ok_and(|m| m.is_file() && m.len() > 10_000 && m.permissions().readonly()));
+    let bin: Vec<_> = fs::read_dir("/system/bin").map_or(Vec::new(), |d| d.filter_map(|e| e.ok()).collect());
+    check!(6, 3, bin.iter().any(|e| e.file_name() == "stdcheck" && e.file_type().is_ok_and(|t| t.is_file())));
+    check!(6, 4, fs::read("/system/bin/stdcheck").is_ok_and(|v| v.len() as u64 == me.as_ref().unwrap().len() && v[..4] == *b"\x7fELF"));
+    check!(6, 5, kind(File::create("/system/bin/nope")) == Some(ErrorKind::ReadOnlyFilesystem));
+    check!(6, 6, kind(File::open("/data/stdcheck-missing")) == Some(ErrorKind::NotFound));
+    // a directory of our own, written, read back, sought in
+    let _ = fs::remove_dir_all("/data/stdcheck");
+    check!(6, 7, fs::create_dir_all("/data/stdcheck/a/b").is_ok() && fs::metadata("/data/stdcheck/a/b").is_ok_and(|m| m.is_dir()));
+    let data: Vec<u8> = (0..50_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    check!(6, 8, fs::write("/data/stdcheck/big", &data).is_ok());
+    check!(6, 9, fs::read("/data/stdcheck/big").is_ok_and(|v| v == data));
+    let mut f = File::open("/data/stdcheck/big").unwrap();
+    let mut buf = [0u8; 10];
+    check!(6, 10, f.seek(SeekFrom::Start(30_000)).is_ok() && f.read_exact(&mut buf).is_ok() && buf[..] == data[30_000..30_010]);
+    check!(6, 11, f.seek(SeekFrom::End(-10)).ok() == Some(49_990) && f.read_exact(&mut buf).is_ok() && buf[..] == data[49_990..]);
+    check!(6, 12, f.stream_position().ok() == Some(50_000) && f.read(&mut buf).ok() == Some(0));
+    drop(f);
+    // append, create_new
+    let mut a = OpenOptions::new().append(true).open("/data/stdcheck/big").unwrap();
+    check!(6, 13, a.write_all(b"xyz").is_ok());
+    drop(a);
+    check!(6, 14, fs::read("/data/stdcheck/big").is_ok_and(|v| v.len() == 50_003 && v.ends_with(b"xyz") && v[..50_000] == data[..]));
+    check!(6, 15, kind(OpenOptions::new().write(true).create_new(true).open("/data/stdcheck/big")) == Some(ErrorKind::AlreadyExists));
+    // sync_all commits while the file stays open
+    let mut w = File::create("/data/stdcheck/log").unwrap();
+    w.write_all(&[1u8; 100]).unwrap();
+    check!(6, 16, w.sync_all().is_ok() && fs::metadata("/data/stdcheck/log").is_ok_and(|m| m.len() == 100));
+    w.write_all(&[2u8; 50]).unwrap();
+    check!(6, 17, w.metadata().is_ok_and(|m| m.len() == 150));
+    drop(w);
+    check!(6, 18, fs::read("/data/stdcheck/log").is_ok_and(|v| v.len() == 150 && v[99] == 1 && v[100] == 2));
+    // buffered lines, set_len(0)
+    {
+        let mut bw = BufWriter::new(File::create("/data/stdcheck/lines").unwrap());
+        for i in 0..300 {
+            writeln!(bw, "line {i}").unwrap();
+        }
+    }
+    let lines: Vec<String> = BufReader::new(File::open("/data/stdcheck/lines").unwrap()).lines().map(|l| l.unwrap()).collect();
+    check!(6, 19, lines.len() == 300 && lines[299] == "line 299");
+    let t = OpenOptions::new().write(true).open("/data/stdcheck/lines").unwrap();
+    check!(6, 20, t.set_len(0).is_ok());
+    drop(t);
+    check!(6, 21, fs::metadata("/data/stdcheck/lines").is_ok_and(|m| m.len() == 0));
+    // rename, copy, the working directory, relative paths
+    check!(6, 22, fs::rename("/data/stdcheck/log", "/data/stdcheck/a/log2").is_ok() && !fs::exists("/data/stdcheck/log").unwrap());
+    check!(6, 23, std::env::set_current_dir("/data/stdcheck/a").is_ok() && std::env::current_dir().is_ok_and(|d| d == Path::new("/data/stdcheck/a")));
+    check!(6, 24, fs::read("log2").is_ok_and(|v| v.len() == 150) && fs::metadata("b/../b/./").is_ok_and(|m| m.is_dir()));
+    check!(6, 25, fs::copy("../big", "big-copy").ok() == Some(50_003) && fs::read("/data/stdcheck/a/big-copy").is_ok_and(|v| v.len() == 50_003));
+    check!(6, 26, fs::canonicalize("b/..").is_ok_and(|p| p == Path::new("/data/stdcheck/a")));
+    check!(6, 27, kind(std::env::set_current_dir("log2")) == Some(ErrorKind::NotADirectory));
+    let mut names: Vec<(String, bool)> = fs::read_dir(".").unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().into_string().unwrap(), e.file_type().unwrap().is_dir())).collect();
+    names.sort();
+    check!(6, 28, names == [("b".into(), true), ("big-copy".into(), false), ("log2".into(), false)]);
+    check!(6, 29, fs::read_dir(".").unwrap().all(|e| e.unwrap().path().starts_with(".")));
+    // removal
+    check!(6, 30, kind(fs::remove_file("b")) == Some(ErrorKind::IsADirectory) && kind(fs::remove_dir("log2")) == Some(ErrorKind::NotADirectory));
+    check!(6, 31, kind(fs::remove_dir("/data/stdcheck/a")) == Some(ErrorKind::DirectoryNotEmpty));
+    check!(6, 32, std::env::set_current_dir("/").is_ok() && fs::remove_dir_all("/data/stdcheck").is_ok() && !fs::exists("/data/stdcheck").unwrap());
+    println!("stdcheck: files ok");
+    Ok(())
+}
+
+fn no_files() -> R {
+    let e = std::fs::metadata("/system/bin/stdcheck").err().map(|e| e.kind());
+    check!(6, 50, e == Some(std::io::ErrorKind::PermissionDenied));
+    println!("stdcheck: files refused without file access, as they should be");
+    Ok(())
+}
+
 fn main() {
-    let sections: [fn() -> R; 5] = [heap, startup, streams, time, threads];
+    let fs_section: fn() -> R = if std::env::var_os("STDCHECK_FILES").is_some() { files } else { no_files };
+    let sections: [fn() -> R; 6] = [heap, startup, streams, time, threads, fs_section];
     for s in sections {
         if let Err(code) = s() {
             std::process::exit(code);

@@ -34,10 +34,17 @@ as `NAME.pie`). The kernel repository's `make programs` builds `programs/` here 
 | `Mutex`, `Condvar`, `RwLock`, `Once`, channels, `park` | std's futex-based locks on `WAIT_WORD`/`WAKE_WORD` (timeouts in 10 ms ticks, rounded up) |
 | `thread_local!` (with destructors) | keys in a per-thread table that `TPIDR_EL0` points to |
 | `HashMap`'s random keys, `fill_bytes` | `GETRANDOM` (refused without real entropy: `fill_bytes` then aborts rather than hand out weak numbers) |
+| `std::fs` (`File`, `read_dir`, `create_dir_all`, `rename`, `copy`, `remove_dir_all`, `OpenOptions` with append and `create_new`) | the program's VFS session (slots 8 and 9; the program needs file access). `/system` is read-only, `/data` is the store |
+| `env::current_dir`, `set_current_dir`, relative paths | the program's own working directory, starting at the shell's `PWD` (or `/`) |
+| `env::home_dir`, `temp_dir`, `split_paths` | `HOME`, `TMPDIR` (else `/data/tmp`), ':'-separated lists |
 | `process::exit`, `abort` | `EXIT` |
 | OS error numbers | the kernel's (`io::Error` names them) |
 
-Not yet (they answer "unsupported"): `std::fs`, `std::net`, `std::process::Command`, pipes. Panics abort (no unwinding).
+Files, as the VFS has them: a written file is committed when its handle closes, so `sync_all` closes and reopens it (and
+asks for a checkpoint); there are no links, permissions or timestamps (`modified()` is unsupported); `set_len` can only
+empty a file; a directory listing holds what fits one reply (about 3,800 bytes of names); paths are UTF-8, under 256 bytes.
+
+Not yet (they answer "unsupported"): `std::net`, `std::process::Command`, pipes. Panics abort (no unwinding).
 
 ## Layout
 

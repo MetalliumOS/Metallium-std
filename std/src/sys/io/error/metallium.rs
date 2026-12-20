@@ -1,5 +1,6 @@
 //! MetalliumOS: the kernel's error numbers (negative in x0; an `io::Error` keeps the positive number). There is no errno: a
-//! failed call says what went wrong in its own answer.
+//! failed call says what went wrong in its own answer. The file service's statuses (its own numbers, 1..=10) are kept as
+//! `100 + status` (`sys::pal::vfs::VFS_BASE`) so the two never collide.
 use crate::fmt;
 use crate::io::ErrorKind;
 
@@ -23,6 +24,16 @@ pub fn decode_error_kind(code: i32) -> ErrorKind {
         8 => ErrorKind::OutOfMemory,
         9 => ErrorKind::TimedOut,
         10 => ErrorKind::WouldBlock,
+        101 => ErrorKind::NotFound,
+        102 => ErrorKind::IsADirectory,
+        103 => ErrorKind::InvalidInput,
+        104 => ErrorKind::ReadOnlyFilesystem,
+        105 => ErrorKind::StorageFull,
+        106 => ErrorKind::InvalidInput,
+        107 => ErrorKind::Other,
+        108 => ErrorKind::AlreadyExists,
+        109 => ErrorKind::DirectoryNotEmpty,
+        110 => ErrorKind::PermissionDenied,
         _ => ErrorKind::Uncategorized,
     }
 }
@@ -39,6 +50,16 @@ pub fn format_error(code: i32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         8 => "out of memory",
         9 => "timed out",
         10 => "try again",
+        101 => "no such file or directory",
+        102 => "is a directory",
+        103 => "bad file handle",
+        104 => "read-only file system",
+        105 => "no space left",
+        106 => "invalid argument",
+        107 => "input/output error",
+        108 => "already exists",
+        109 => "directory not empty",
+        110 => "not permitted",
         _ => "unknown error",
     };
     write!(f, "{what} (MetalliumOS error {code})")

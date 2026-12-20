@@ -102,4 +102,26 @@ arm_before("std/src/sys/thread_local/mod.rs", '        target_os = "motor" => {\
            '            use metallium::{create, destroy};\n'
            '        }\n')
 
+# --- files, through the program's VFS session ---
+arm_before("std/src/sys/fs/mod.rs", '    target_os = "motor" => {\n',
+           '    target_os = "metallium" => {\n        mod metallium;\n        use metallium as imp;\n    }\n')
+
+# --- the working directory, PATH lists, HOME, TMPDIR ---
+arm_before("std/src/sys/paths/mod.rs", '    target_os = "motor" => {\n',
+           '    target_os = "metallium" => {\n'
+           '        mod metallium;\n'
+           '        #[expect(dead_code)]\n'
+           '        mod unsupported;\n'
+           '        mod imp {\n'
+           '            pub use super::metallium::{\n'
+           '                JoinPathsError, SplitPaths, SplitPathsRef, chdir, current_exe, getcwd, home_dir,\n'
+           '                join_paths, split_paths, split_paths_ref, temp_dir,\n'
+           '            };\n'
+           '        }\n'
+           '    }\n')
+
+# --- a path that starts with '/' is absolute (as on Unix: there are no prefixes) ---
+edit("std/src/sys/path/unix.rs", 'target_os = "hermit", target_os = "wasi", target_os = "motor"',
+     'target_os = "hermit", target_os = "wasi", target_os = "motor", target_os = "metallium"')
+
 print(f"patch-std: {len(done)} edits in {len(set(done))} files")

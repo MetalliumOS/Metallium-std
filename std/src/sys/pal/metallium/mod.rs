@@ -4,6 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod abi;
+pub mod vfs;
 
 use crate::io as std_io;
 use crate::sync::atomic::{AtomicUsize, Ordering};
