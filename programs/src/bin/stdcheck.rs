@@ -329,13 +329,112 @@ fn processes() -> R {
     // a child with our own streams; one that panics; one we kill; one that is not there
     check!(7, 12, child().arg("inherit").status().is_ok_and(|s| s.success()));
     let s = child().arg("panic").stderr(Stdio::null()).status().unwrap();
-    check!(7, 13, !s.success() && s.code().is_none());
+    check!(7, 13, !s.success() && s.code() == Some(101));
     let mut sleeper = child().arg("sleep").spawn().unwrap();
     check!(7, 14, sleeper.try_wait().is_ok_and(|s| s.is_none()) && sleeper.kill().is_ok());
     check!(7, 15, sleeper.wait().is_ok_and(|s| s.code().is_none() && !s.success()));
     check!(7, 16, Command::new("no-such-program").spawn().err().map(|e| e.kind()) == Some(ErrorKind::NotFound));
     check!(7, 17, child().arg("").spawn().err().map(|e| e.kind()) == Some(ErrorKind::InvalidInput));
     println!("stdcheck: processes and pipes ok");
+    Ok(())
+}
+
+/// A drop that says it ran.
+struct Flag<'a>(&'a std::sync::atomic::AtomicUsize);
+impl Drop for Flag<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn recurse(n: u32, f: &std::sync::atomic::AtomicUsize) -> u32 {
+    let _g = Flag(f);
+    if n == 0 {
+        panic!("bottom of {}", 200);
+    }
+    recurse(n - 1, f) + 1
+}
+
+fn unwinding() -> R {
+    use std::panic::{self, catch_unwind, resume_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    // (the messages of these panics are not for the log: a hook counts them instead)
+    let seen = Arc::new(AtomicUsize::new(0));
+    let s2 = seen.clone();
+    panic::set_hook(Box::new(move |info| {
+        s2.fetch_add(1, Ordering::SeqCst);
+        let _ = info.location();
+    }));
+    // a panic is caught, with its message (a literal as &str, a formatted one as String)
+    let e = catch_unwind(|| panic!("plain")).unwrap_err();
+    check!(8, 1, e.downcast_ref::<&str>() == Some(&"plain"));
+    let seven = std::hint::black_box(7);
+    let e = catch_unwind(|| panic!("formatted {}", seven)).unwrap_err();
+    check!(8, 2, e.downcast_ref::<String>().map(|s| s.as_str()) == Some("formatted 7"));
+    check!(8, 3, catch_unwind(|| 5).ok() == Some(5));
+    // what is on the stack is dropped on the way: through 200 frames
+    let drops = AtomicUsize::new(0);
+    let r = catch_unwind(AssertUnwindSafe(|| recurse(200, &drops)));
+    check!(8, 4, r.is_err() && drops.load(Ordering::SeqCst) == 201);
+    // another payload type, and rethrowing
+    let e = catch_unwind(|| panic::panic_any(42i32)).unwrap_err();
+    check!(8, 5, e.downcast_ref::<i32>() == Some(&42));
+    let e2 = catch_unwind(AssertUnwindSafe(|| resume_unwind(e))).unwrap_err();
+    check!(8, 6, e2.downcast_ref::<i32>() == Some(&42));
+    // a thread that panics ends with its payload; this one goes on
+    let d = Arc::new(AtomicUsize::new(0));
+    let d2 = d.clone();
+    let e = thread::spawn(move || {
+        let _f = Flag(&d2);
+        let v: Vec<u8> = Vec::new();
+        v[3]
+    })
+    .join()
+    .unwrap_err();
+    check!(8, 7, e.downcast_ref::<String>().is_some_and(|m| m.contains("index out of bounds")));
+    check!(8, 8, Arc::strong_count(&d) == 1);
+    // a lock held by a panicking thread is poisoned, and gives its data back
+    let m = Arc::new(Mutex::new(10));
+    let m2 = m.clone();
+    let _ = thread::spawn(move || {
+        let mut g = m2.lock().unwrap();
+        *g += 1;
+        panic!("while holding the lock");
+    })
+    .join();
+    check!(8, 9, m.is_poisoned() && *m.lock().unwrap_or_else(|p| p.into_inner()) == 11);
+    // a catch inside a drop that runs during unwinding
+    struct CatchesInDrop<'a>(&'a AtomicUsize);
+    impl Drop for CatchesInDrop<'_> {
+        fn drop(&mut self) {
+            if catch_unwind(|| panic!("inner")).is_err() {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+    let inner = AtomicUsize::new(0);
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let _c = CatchesInDrop(&inner);
+        panic!("outer");
+    }));
+    check!(8, 10, r.is_err() && inner.load(Ordering::SeqCst) == 1);
+    // many panics in a row: nothing piles up
+    let t0 = Instant::now();
+    let mut caught = 0;
+    for i in 0..500 {
+        if catch_unwind(|| if i % 2 == 0 { panic!("n{i}") } else { panic::panic_any(i) }).is_err() {
+            caught += 1;
+        }
+    }
+    check!(8, 11, caught == 500);
+    println!("stdcheck: 500 panics caught in {:?}", t0.elapsed());
+    // every panic reached the hook; a panic in a scoped thread comes out of the scope
+    check!(8, 12, seen.load(Ordering::SeqCst) >= 508);
+    let r = catch_unwind(|| thread::scope(|sc| { sc.spawn(|| panic!("in scope")); }));
+    check!(8, 13, r.is_err());
+    let _ = panic::take_hook();
+    println!("stdcheck: unwinding ok");
     Ok(())
 }
 
@@ -349,7 +448,7 @@ fn no_files() -> R {
 fn main() {
     let fs_section: fn() -> R = if std::env::var_os("STDCHECK_FILES").is_some() { files } else { no_files };
     let proc_section: fn() -> R = if std::env::var_os("STDCHECK_PROCESSES").is_some() { processes } else { || Ok(()) };
-    let sections: [fn() -> R; 7] = [heap, startup, streams, time, threads, fs_section, proc_section];
+    let sections: [fn() -> R; 8] = [heap, startup, streams, time, threads, fs_section, proc_section, unwinding];
     for s in sections {
         if let Err(code) = s() {
             std::process::exit(code);

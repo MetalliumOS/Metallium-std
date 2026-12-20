@@ -1,0 +1,3 @@
+# the SDK's TLS needs random numbers: `getrandom` is told to call the backend the SDK defines (client/tls.rs in the networking repository)
+[build]
+rustflags = ["--cfg", "getrandom_backend=\"custom\""]

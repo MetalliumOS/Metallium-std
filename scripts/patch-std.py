@@ -134,4 +134,14 @@ arm_before("std/src/sys/process/mod.rs", '    target_os = "motor" => {\n',
 arm_before("std/src/sys/pipe/mod.rs", '    target_os = "motor" => {\n',
            '    target_os = "metallium" => {\n        mod metallium;\n        pub use metallium::{Pipe, pipe};\n    }\n')
 
+
+
+# --- panics that unwind (`panic = "unwind"`): the pure-Rust `unwinding` crate is the unwinder, as on Xous; the program's own `.eh_frame` is handed to it at start-up (pal/metallium/eh.rs) ---
+edit("unwind/Cargo.toml", "[target.'cfg(target_os = \"xous\")'.dependencies]", "[target.'cfg(any(target_os = \"xous\", target_os = \"metallium\"))'.dependencies]")
+edit("unwind/src/lib.rs", '        target_os = "xous",\n    ) => {', '        target_os = "xous",\n        target_os = "metallium",\n    ) => {')
+edit("unwind/src/libunwind.rs", '#[cfg(target_os = "xous")]\npub use unwinding::', '#[cfg(any(target_os = "xous", target_os = "metallium"))]\npub use unwinding::')
+edit("unwind/src/types.rs", '#[cfg(target_os = "xous")]\nconst _: () = {', '#[cfg(any(target_os = "xous", target_os = "metallium"))]\nconst _: () = {')
+edit("panic_unwind/src/lib.rs", '        target_os = "xous",\n        target_os = "solid_asp3",', '        target_os = "xous",\n        target_os = "metallium",\n        target_os = "solid_asp3",')
+edit("std/src/sys/personality/mod.rs", '        target_os = "xous",\n        target_os = "solid_asp3",', '        target_os = "xous",\n        target_os = "metallium",\n        target_os = "solid_asp3",')
+
 print(f"patch-std: {len(done)} edits in {len(set(done))} files")

@@ -1,0 +1,26 @@
+# Apps written against Rust's std, as MetalliumOS programs: the real application SDK (`metallium-programs`, hosted: std provides the allocator and
+# panic handler) and the window toolkit (`metallium-window`). Built with `scripts/cargo-metallium.sh` from this directory; the kernel repository's Makefile
+# (`make desktop-programs`) does it and puts the programs in the image as `.map` packages (`packages/<id>.manifest`).
+[package]
+name = "metallium-std-apps"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "MetalliumOS applications written against std"
+
+[workspace]
+
+[dependencies]
+metallium-programs = { git = "https://github.com/MetalliumOS/Metallium-kernel", rev = "d6a78df", features = ["hosted"] }
+metallium-window = { path = "../../Metallium-window-service/crates/metallium-window", features = ["os"] }
+metallium-draw = { git = "https://github.com/MetalliumOS/Metallium-graphics", rev = "a9ef9fd" }
+
+# (the kernel repository's copies, as the desktop's Makefile does it: one `metallium-programs` for the whole build)
+[patch."https://github.com/MetalliumOS/Metallium-kernel"]
+metallium-programs = { path = "../../Metallium-kernel/programs" }
+
+[profile.release]
+panic = "unwind"
+opt-level = "s"
+lto = true
+codegen-units = 1

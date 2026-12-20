@@ -11,6 +11,14 @@ pub fn start_arg() -> (u64, u64) {
     crate::sys::start_arg()
 }
 
+/// Where the kernel put the program's argument block (the command line and the environment, NUL-separated strings) and how long
+/// it is. It stays valid and unchanged for the life of the program; the application SDK (`metallium-programs`, hosted) reads it.
+#[unstable(feature = "metallium_ext", issue = "none")]
+pub fn arg_block() -> (usize, usize) {
+    let b = crate::sys::arg_block();
+    (b.as_ptr().expose_provenance(), b.len())
+}
+
 /// A prelude for conveniently writing platform-specific code.
 #[unstable(feature = "metallium_ext", issue = "none")]
 pub mod prelude {

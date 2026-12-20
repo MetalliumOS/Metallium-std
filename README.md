@@ -58,7 +58,12 @@ Processes: a child with redirected streams is served only while its parent reads
 asked (`CommandExt::network`), the kernel's default heap (1 MiB) unless given more. An argument cannot be empty, and the
 command line with the environment must fit 1024 bytes.
 
-Panics abort (no unwinding).
+Panics unwind: `catch_unwind`, `resume_unwind`, poisoned locks, a thread's `join` giving its payload, destructors running on the way,
+and a panic in `main` ending the program with exit code 101 as on Unix. The unwinder is the pure-Rust `unwinding` crate (as on Xous: the
+patch to std wires it in), reading the program's own `.eh_frame_hdr` / `.eh_frame` / `.gcc_except_table`, which the target's linker
+script keeps in the image (about a third more code and read-only data; a panic costs about 0.2 ms). A program may still be built with
+`panic = "abort"` (then a panic ends it with the aborted exit code and the tables are not needed). `extern "C"` functions abort on a panic
+(`extern "C-unwind"` lets it through). Unwinding through the kernel's entry (`_start`) is not needed: `main` catches it.
 
 ## Layout
 

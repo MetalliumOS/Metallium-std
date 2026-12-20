@@ -11,7 +11,7 @@
   "default-uwtable": true,
   "linker": "rust-lld",
   "linker-flavor": "gnu-lld",
-  "panic-strategy": "abort",
+  "panic-strategy": "unwind",
   "relocation-model": "pic",
   "position-independent-executables": true,
   "static-position-independent-executables": true,
@@ -25,7 +25,7 @@
       "-znorelro"
     ]
   },
-  "link-script": "/* Position-independent programs (ET_DYN, linked at 0; the kernel picks the base, the loader applies the relative\n   relocations). Read-only and writable parts are on pages of their own, as the loader requires. */\nENTRY(_start)\nSECTIONS\n{\n    . = 0;\n    .dynsym : { *(.dynsym) }\n    .dynstr : { *(.dynstr) }\n    .gnu.hash : { *(.gnu.hash) }\n    .hash : { *(.hash) }\n    .rela.dyn : { *(.rela.dyn) }\n    .text : { *(.text._start) *(.text .text.*) }\n    .rodata : { *(.rodata .rodata.*) }\n    . = ALIGN(4096);\n    .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }\n    .dynamic : { *(.dynamic) }\n    .got : { *(.got .got.plt) }\n    .data : { *(.data .data.*) }\n    .bss : { *(.bss .bss.*) *(COMMON) }\n    . = ALIGN(4096);\n    /DISCARD/ : { *(.eh_frame*) *(.comment) *(.note*) *(.programname) }\n}\n",
+  "link-script": "/* Position-independent programs (ET_DYN, linked at 0; the kernel picks the base, the loader applies the relative\n   relocations). Read-only and writable parts are on pages of their own, as the loader requires. */\nENTRY(_start)\nSECTIONS\n{\n    . = 0;\n    .dynsym : { *(.dynsym) }\n    .dynstr : { *(.dynstr) }\n    .gnu.hash : { *(.gnu.hash) }\n    .hash : { *(.hash) }\n    .rela.dyn : { *(.rela.dyn) }\n    .text : { *(.text._start) *(.text .text.*) }\n    .rodata : { *(.rodata .rodata.*) }\n    /* what unwinding a panic reads: the frame tables (`.eh_frame_hdr` is their search table, which the unwinder finds from `__eh_frame_hdr_start`; the zero word ends them) and the\n       landing pads' tables */\n    .eh_frame_hdr : { __eh_frame_hdr_start = .; KEEP(*(.eh_frame_hdr)) }\n    .eh_frame : { KEEP(*(.eh_frame)) *(.eh_frame.*) LONG(0) }\n    .gcc_except_table : { *(.gcc_except_table .gcc_except_table.*) }\n    . = ALIGN(4096);\n    .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }\n    .dynamic : { *(.dynamic) }\n    .got : { *(.got .got.plt) }\n    .data : { *(.data .data.*) }\n    .bss : { *(.bss .bss.*) *(COMMON) }\n    . = ALIGN(4096);\n    /DISCARD/ : { *(.comment) *(.note*) *(.programname) }\n}\n",
   "stack-probes": {
     "kind": "inline"
   },

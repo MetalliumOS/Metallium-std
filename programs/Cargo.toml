@@ -8,7 +8,7 @@ description = "MetalliumOS programs written against std: the port's checks"
 [workspace]
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 opt-level = "s"
 lto = true
 codegen-units = 1

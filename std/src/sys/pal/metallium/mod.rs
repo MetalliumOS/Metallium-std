@@ -7,6 +7,7 @@ pub mod abi;
 pub mod vfs;
 pub mod loader;
 pub mod hub;
+pub mod eh;
 
 use crate::io as std_io;
 use crate::sync::atomic::{AtomicUsize, Ordering};
@@ -49,6 +50,7 @@ mod entry {
         PARENT.store(parent as usize, Ordering::Relaxed);
         ARGS_PTR.store(args_ptr as usize, Ordering::Relaxed);
         ARGS_LEN.store(args_len as usize, Ordering::Relaxed);
+        eh::set();
         // SAFETY: rustc defines `main` for the program's binary crate, with this signature.
         let code = unsafe { main(0, crate::ptr::null()) };
         abi::exit(code as u32 as u64)

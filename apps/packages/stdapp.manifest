@@ -1,0 +1,9 @@
+id = stdapp
+name = Rust std
+version = 0.1.0
+heap_pages = 1024
+threads = 6
+class = interactive
+permission = display
+permission = files
+ability = main ui bin/stdapp
