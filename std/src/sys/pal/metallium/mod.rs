@@ -5,6 +5,8 @@
 
 pub mod abi;
 pub mod vfs;
+pub mod loader;
+pub mod hub;
 
 use crate::io as std_io;
 use crate::sync::atomic::{AtomicUsize, Ordering};

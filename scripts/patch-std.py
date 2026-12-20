@@ -128,4 +128,10 @@ edit("std/src/sys/path/unix.rs", 'target_os = "hermit", target_os = "wasi", targ
 arm_before("std/src/sys/net/connection/mod.rs", '    target_os = "motor" => {\n',
            '    target_os = "metallium" => {\n        mod metallium;\n        pub use metallium::*;\n    }\n')
 
+# --- starting programs, and pipes (in-memory; a child's redirected streams are served through them) ---
+arm_before("std/src/sys/process/mod.rs", '    target_os = "motor" => {\n',
+           '    target_os = "metallium" => {\n        mod metallium;\n        use metallium as imp;\n    }\n')
+arm_before("std/src/sys/pipe/mod.rs", '    target_os = "motor" => {\n',
+           '    target_os = "metallium" => {\n        mod metallium;\n        pub use metallium::{Pipe, pipe};\n    }\n')
+
 print(f"patch-std: {len(done)} edits in {len(set(done))} files")

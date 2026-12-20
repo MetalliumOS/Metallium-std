@@ -40,6 +40,11 @@ for e in "$BASE"/lib/rustlib/*; do
     ln -s "$e" "$T/lib/rustlib/$n"
 done
 
+# std's copy of the kernel's program loader (std::process uses it): say so if the kernel's has changed since
+if [ -d "$HERE/../Metallium-kernel/libs/metallium-loader" ]; then
+    python3 "$HERE/scripts/vendor-loader.py" "$HERE/../Metallium-kernel" --check >&2 || echo "setup-toolchain: (continuing with the copy here)" >&2
+fi
+
 # the library source: the nightly's, with the MetalliumOS backend
 cp -a "$BASE/lib/rustlib/src/rust/library" "$T/lib/rustlib/src/rust/library"
 cp -a "$HERE/std/." "$T/lib/rustlib/src/rust/library/std/"

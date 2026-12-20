@@ -105,6 +105,17 @@ impl io::Write for Stderr {
     }
 }
 
+/// Whether this program's standard streams may be an endpoint in slot 7 (not yet known counts as yes): what a child
+/// that inherits them is given.
+pub fn has_endpoint() -> bool {
+    ENDPOINT.load(Relaxed) != 2
+}
+
+/// Slot 7 turned out to be empty (a start that delegated it failed).
+pub fn no_endpoint() {
+    ENDPOINT.store(2, Relaxed);
+}
+
 pub fn is_ebadf(_err: &io::Error) -> bool {
     false
 }

@@ -38,6 +38,9 @@ as `NAME.pie`). The kernel repository's `make programs` builds `programs/` here 
 | `env::current_dir`, `set_current_dir`, relative paths | the program's own working directory, starting at the shell's `PWD` (or `/`) |
 | `env::home_dir`, `temp_dir`, `split_paths` | `HOME`, `TMPDIR` (else `/data/tmp`), ':'-separated lists |
 | `std::net` (`TcpStream`, `TcpListener`, `UdpSocket`, `ToSocketAddrs` name lookup) | the program's session with the network service `netd` (slots 10 and 11; the program needs network access). Blocking calls sleep on the session's event word; read and write timeouts, non-blocking mode, `shutdown`, `set_nodelay`, connected UDP sockets |
+| `std::process::Command`, `Child`, `output`, `status`, `kill`, `try_wait` | the program's image read from a file (`PATH`, else `/system/bin` and `/data/bin`), loaded by the kernel repository's loader (copied into std: `scripts/vendor-loader.py`) and started with `SPAWN`; needs the right to start programs (slot 6) |
+| `Stdio::piped`, `null`, files, one child's output into another's input, `std::io::pipe` | in-memory pipes; a child's redirected streams are an endpoint this program serves (slot 5 makes it), whenever it reads, writes or waits |
+| `std::os::metallium::process::CommandExt` | what the child may hold: heap, threads, budget, class, file and network access, capabilities |
 | `process::exit`, `abort` | `EXIT` |
 | OS error numbers | the kernel's (`io::Error` names them) |
 
@@ -49,10 +52,17 @@ Network, as `netd` has it: IPv4 only; a datagram is at most 1472 bytes (no fragm
 broadcast and multicast are unsupported; a `TcpStream`'s `local_addr` is unknown (the service does not report the port it
 chose); `TcpListener::bind` on port 0 tries free-looking ports in 49152..65535.
 
-Not yet (they answer "unsupported"): `std::process::Command`, pipes. Panics abort (no unwinding).
+Processes: a child with redirected streams is served only while its parent reads its pipes, writes them or waits for it
+(there is no background thread), so one whose output nobody reads stops at its first write; each stream call carries
+22 bytes, about 400 KB/s through a pipe. A child gets file access confined as its parent is, network access only when
+asked (`CommandExt::network`), the kernel's default heap (1 MiB) unless given more. An argument cannot be empty, and the
+command line with the environment must fit 1024 bytes.
+
+Panics abort (no unwinding).
 
 ## Layout
 
+- `scripts/vendor-loader.py`: refreshes `std/src/sys/pal/metallium/loader.rs` from the kernel repository's loader (`setup-toolchain.sh` warns when the copy is behind)
 - `targets/aarch64-unknown-metallium.json`: the target (ARM64 with FP and NEON, position-independent, the loader's linker script)
 - `std/`: the new files of std's source (`src/sys/*/metallium.rs`, `src/sys/pal/metallium/`, `src/os/metallium/`)
 - `scripts/patch-std.py`: the places in std's source that choose an implementation by OS (every edit must apply exactly once)

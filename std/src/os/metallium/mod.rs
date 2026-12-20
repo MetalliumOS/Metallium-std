@@ -3,6 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod ffi;
+pub mod process;
 
 /// What the program was started with besides its command line: the argument its parent passed and the parent's task id.
 #[unstable(feature = "metallium_ext", issue = "none")]
@@ -16,4 +17,7 @@ pub mod prelude {
     #[doc(no_inline)]
     #[unstable(feature = "metallium_ext", issue = "none")]
     pub use super::ffi::{OsStrExt, OsStringExt};
+    #[doc(no_inline)]
+    #[unstable(feature = "metallium_ext", issue = "none")]
+    pub use super::process::{CommandExt, ExitStatusExt};
 }

@@ -277,6 +277,68 @@ fn files() -> R {
     Ok(())
 }
 
+fn processes() -> R {
+    use std::io::ErrorKind;
+    use std::process::{Command, Stdio};
+    let child = || Command::new("stdchild");
+    let out = child().args(["echo", "hello", "world"]).output();
+    check!(7, 1, out.as_ref().is_ok_and(|o| o.status.success() && o.stdout == b"hello world\n" && o.stderr.is_empty()));
+    check!(7, 2, child().args(["exit", "7"]).status().is_ok_and(|s| s.code() == Some(7) && !s.success()));
+    let out = child().args(["env", "GREETING"]).env("GREETING", "hi").current_dir("/system/bin").output().unwrap();
+    check!(7, 3, out.stdout == b"hi /system/bin\n");
+    check!(7, 4, child().args(["env", "K"]).env_clear().output().is_ok_and(|o| o.stdout.starts_with(b" ")));
+    // a child that reads what we write while we read what it writes: 200 KB each way, more than a pipe holds
+    let t0 = Instant::now();
+    let mut c = child().arg("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    check!(7, 5, c.id() > 0 && c.id() != std::process::id());
+    let data: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let (mut sin, mut sout, mut serr) = (c.stdin.take().unwrap(), c.stdout.take().unwrap(), c.stderr.take().unwrap());
+    let mut back = Vec::new();
+    thread::scope(|sc| {
+        sc.spawn(|| {
+            sin.write_all(&data).unwrap();
+            drop(sin);
+        });
+        sout.read_to_end(&mut back).unwrap();
+    });
+    let mut err = String::new();
+    serr.read_to_string(&mut err).unwrap();
+    check!(7, 6, back == data.to_ascii_uppercase() && err == "cat: 200000 bytes\n" && c.wait().is_ok_and(|s| s.success()));
+    println!("stdcheck: 200 KB each way through a child in {:?}", t0.elapsed());
+    // a lot of output, both streams at once
+    let out = child().args(["big", "300000"]).output().unwrap();
+    check!(7, 7, out.status.success() && out.stdout.len() == 300_000 && out.stdout[299_999] == b'a' + (299_999 % 26) as u8 && out.stderr == b"big: wrote 300000\n");
+    // a short input, then its end
+    let mut c = child().arg("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(b"short input\n").unwrap();
+    let out = c.wait_with_output().unwrap();
+    check!(7, 8, out.status.success() && out.stdout == b"SHORT INPUT\n");
+    // one child's output into another's input
+    let mut first = child().args(["echo", "through", "a", "pipe"]).stdout(Stdio::piped()).spawn().unwrap();
+    let second = child().arg("cat").stdin(Stdio::from(first.stdout.take().unwrap())).stderr(Stdio::null()).output().unwrap();
+    check!(7, 9, second.stdout == b"THROUGH A PIPE\n" && first.wait().is_ok_and(|s| s.success()));
+    // std::io::pipe: between threads, and as a child's output
+    let (mut r, mut w) = std::io::pipe().unwrap();
+    let t = thread::spawn(move || w.write_all(&[7u8; 100_000]).is_ok());
+    let mut got = Vec::new();
+    check!(7, 10, r.read_to_end(&mut got).is_ok() && got.len() == 100_000 && t.join().unwrap());
+    let (mut r, w) = std::io::pipe().unwrap();
+    let mut c = child().args(["echo", "into", "io::pipe"]).stdout(w).spawn().unwrap();
+    let mut got = String::new();
+    check!(7, 11, r.read_to_string(&mut got).is_ok() && got == "into io::pipe\n" && c.wait().is_ok_and(|s| s.success()));
+    // a child with our own streams; one that panics; one we kill; one that is not there
+    check!(7, 12, child().arg("inherit").status().is_ok_and(|s| s.success()));
+    let s = child().arg("panic").stderr(Stdio::null()).status().unwrap();
+    check!(7, 13, !s.success() && s.code().is_none());
+    let mut sleeper = child().arg("sleep").spawn().unwrap();
+    check!(7, 14, sleeper.try_wait().is_ok_and(|s| s.is_none()) && sleeper.kill().is_ok());
+    check!(7, 15, sleeper.wait().is_ok_and(|s| s.code().is_none() && !s.success()));
+    check!(7, 16, Command::new("no-such-program").spawn().err().map(|e| e.kind()) == Some(ErrorKind::NotFound));
+    check!(7, 17, child().arg("").spawn().err().map(|e| e.kind()) == Some(ErrorKind::InvalidInput));
+    println!("stdcheck: processes and pipes ok");
+    Ok(())
+}
+
 fn no_files() -> R {
     let e = std::fs::metadata("/system/bin/stdcheck").err().map(|e| e.kind());
     check!(6, 50, e == Some(std::io::ErrorKind::PermissionDenied));
@@ -286,7 +348,8 @@ fn no_files() -> R {
 
 fn main() {
     let fs_section: fn() -> R = if std::env::var_os("STDCHECK_FILES").is_some() { files } else { no_files };
-    let sections: [fn() -> R; 6] = [heap, startup, streams, time, threads, fs_section];
+    let proc_section: fn() -> R = if std::env::var_os("STDCHECK_PROCESSES").is_some() { processes } else { || Ok(()) };
+    let sections: [fn() -> R; 7] = [heap, startup, streams, time, threads, fs_section, proc_section];
     for s in sections {
         if let Err(code) = s() {
             std::process::exit(code);
