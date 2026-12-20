@@ -48,15 +48,17 @@ Files, as the VFS has them: a written file is committed when its handle closes, 
 asks for a checkpoint); there are no links, permissions or timestamps (`modified()` is unsupported); `set_len` can only
 empty a file; a directory listing holds what fits one reply (about 3,800 bytes of names); paths are UTF-8, under 256 bytes.
 
-Network, as `netd` has it: IPv4 only; a datagram is at most 1472 bytes (no fragmentation); `peek`, `try_clone`, TTL,
-broadcast and multicast are unsupported; a `TcpStream`'s `local_addr` is unknown (the service does not report the port it
-chose); `TcpListener::bind` on port 0 tries free-looking ports in 49152..65535.
+Network, as `netd` has it: IPv4 only; a datagram is at most 1472 bytes (no fragmentation); `TcpStream::peek` is
+done in std (and `UdpSocket::peek`/`peek_from`: they keep what they took for the next receive), a `TcpStream`'s `local_addr` comes from the
+service's connection state; `try_clone`, TTL, broadcast and multicast are unsupported; `TcpListener::bind` on port 0 tries free-looking ports in 49152..65535.
 
 Processes: a child with redirected streams is served only while its parent reads its pipes, writes them or waits for it
 (there is no background thread), so one whose output nobody reads stops at its first write; each stream call carries
 22 bytes, about 400 KB/s through a pipe. A child gets file access confined as its parent is, network access only when
 asked (`CommandExt::network`), the kernel's default heap (1 MiB) unless given more. An argument cannot be empty, and the
 command line with the environment must fit 1024 bytes.
+
+C programs: see `libc/` (picolibc and a POSIX layer over this std; `libc/mcc prog.c -o prog.pie`).
 
 Panics unwind: `catch_unwind`, `resume_unwind`, poisoned locks, a thread's `join` giving its payload, destructors running on the way,
 and a panic in `main` ending the program with exit code 101 as on Unix. The unwinder is the pure-Rust `unwinding` crate (as on Xous: the

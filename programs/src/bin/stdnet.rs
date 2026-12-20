@@ -63,6 +63,16 @@ fn main() {
     check!(5, s.is_ok());
     let s = s.unwrap();
     check!(6, s.peer_addr().ok() == Some(at(7002)) && s.set_nodelay(true).is_ok() && s.nodelay().ok() == Some(true));
+    // this end of the connection, and a peek that leaves the bytes for the read
+    check!(32, s.local_addr().is_ok_and(|a| a.port() >= 49152 && !a.ip().is_unspecified()));
+    (&s).write_all(b"peek me").unwrap();
+    let mut pk = [0u8; 16];
+    let n1 = s.peek(&mut pk).unwrap();
+    let n2 = s.peek(&mut pk[..3]).unwrap();
+    check!(33, n1 >= 1 && n2 == 3.min(n1) && &pk[..n2] == &b"peek me"[..n2]);
+    let mut got = vec![0u8; 7];
+    (&s).read_exact(&mut got).unwrap();
+    check!(34, got == b"peek me");
     let data = pattern(300_000, 3);
     let mut back = Vec::new();
     thread::scope(|sc| {
@@ -125,6 +135,13 @@ fn main() {
     check!(22, u.recv(&mut buf).ok() == Some(9) && &buf[..9] == b"connected");
     u.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
     let t0 = Instant::now();
+    // a datagram can be looked at before it is received
+    check!(35, u.send(b"peeked").ok() == Some(6));
+    let mut pb = [0u8; 16];
+    let (pn, pf) = loop { match u.peek_from(&mut pb) { Ok(x) => break x, Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(5)), Err(_) => break (0, at(0)) } };
+    check!(36, pn == 6 && &pb[..6] == b"peeked" && pf == at(7001));
+    let mut rb = [0u8; 16];
+    check!(37, u.recv(&mut rb).ok() == Some(6) && &rb[..6] == b"peeked");
     check!(23, u.recv(&mut buf).is_err() && t0.elapsed() >= Duration::from_millis(250));
     let taken = u.local_addr().unwrap().port();
     check!(24, UdpSocket::bind(("0.0.0.0", taken)).err().map(|e| e.kind()) == Some(ErrorKind::AddrInUse));

@@ -222,6 +222,8 @@ pub struct TcpStream {
     read_shut: AtomicBool,
     read_timeout: AtomicU64,
     write_timeout: AtomicU64,
+    /// Bytes `peek` has taken from the service: the next reads give them first.
+    peeked: crate::sync::Mutex<crate::vec::Vec<u8>>,
 }
 
 impl TcpStream {
@@ -234,6 +236,7 @@ impl TcpStream {
             read_shut: AtomicBool::new(false),
             read_timeout: AtomicU64::new(u64::MAX),
             write_timeout: AtomicU64::new(u64::MAX),
+            peeked: crate::sync::Mutex::new(crate::vec::Vec::new()),
         }
     }
 
@@ -280,8 +283,25 @@ impl TcpStream {
         Ok(word_timeout(self.write_timeout.load(Relaxed)))
     }
 
-    pub fn peek(&self, _: &mut [u8]) -> io::Result<usize> {
-        unsupported()
+    pub fn peek(&self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() || self.read_shut.load(Relaxed) {
+            return Ok(0);
+        }
+        let mut pk = self.peeked.lock().unwrap_or_else(|e| e.into_inner());
+        if pk.is_empty() {
+            let mut tmp = crate::vec![0u8; buf.len().min(MAXIO)];
+            let n = blocking(self.nonblocking.load(Relaxed), word_timeout(self.read_timeout.load(Relaxed)), || self.read_once(&mut tmp))?;
+            pk.extend_from_slice(&tmp[..n]);
+        }
+        let n = buf.len().min(pk.len());
+        buf[..n].copy_from_slice(&pk[..n]);
+        Ok(n)
+    }
+
+    /// This end of the connection, as the service reports it in the connection's state.
+    fn local(&self) -> io::Result<SocketAddrV4> {
+        let r = simple(N_TCP_STATE, self.id, 0)?;
+        Ok(SocketAddrV4::new(word_ip(r[0] >> 32), ((r[0] >> 16) & 0xFFFF) as u16))
     }
 
     fn read_once(&self, buf: &mut [u8]) -> io::Result<usize> {
@@ -301,6 +321,15 @@ impl TcpStream {
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() || self.read_shut.load(Relaxed) {
             return Ok(0);
+        }
+        {
+            let mut pk = self.peeked.lock().unwrap_or_else(|e| e.into_inner());
+            if !pk.is_empty() {
+                let n = buf.len().min(pk.len());
+                buf[..n].copy_from_slice(&pk[..n]);
+                pk.drain(..n);
+                return Ok(n);
+            }
         }
         blocking(self.nonblocking.load(Relaxed), word_timeout(self.read_timeout.load(Relaxed)), || self.read_once(buf))
     }
@@ -343,9 +372,8 @@ impl TcpStream {
         Ok(SocketAddr::V4(self.peer))
     }
 
-    /// The service does not say which port it chose for an outgoing connection.
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
-        unsupported()
+        self.local().map(SocketAddr::V4)
     }
 
     pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
@@ -519,6 +547,8 @@ pub struct UdpSocket {
     nonblocking: AtomicBool,
     read_timeout: AtomicU64,
     write_timeout: AtomicU64,
+    /// A datagram `peek_from` took from the service: the next receive gives it.
+    peeked: crate::sync::Mutex<Option<(crate::vec::Vec<u8>, SocketAddrV4)>>,
 }
 
 impl UdpSocket {
@@ -533,6 +563,7 @@ impl UdpSocket {
                 nonblocking: AtomicBool::new(false),
                 read_timeout: AtomicU64::new(u64::MAX),
                 write_timeout: AtomicU64::new(u64::MAX),
+                peeked: crate::sync::Mutex::new(None),
             })
         })
     }
@@ -561,6 +592,11 @@ impl UdpSocket {
     }
 
     pub fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        if let Some((d, from)) = self.peeked.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let n = buf.len().min(d.len());
+            buf[..n].copy_from_slice(&d[..n]);
+            return Ok((n, SocketAddr::V4(from)));
+        }
         let peer = self.connected();
         blocking(self.nonblocking.load(Relaxed), word_timeout(self.read_timeout.load(Relaxed)), || {
             let (n, from) = self.recv_once(buf)?;
@@ -569,8 +605,22 @@ impl UdpSocket {
         })
     }
 
-    pub fn peek_from(&self, _: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        unsupported()
+    pub fn peek_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        let mut st = self.peeked.lock().unwrap_or_else(|e| e.into_inner());
+        if st.is_none() {
+            let peer = self.connected();
+            let mut tmp = crate::vec![0u8; MAX_DATAGRAM];
+            let (n, from) = blocking(self.nonblocking.load(Relaxed), word_timeout(self.read_timeout.load(Relaxed)), || {
+                let (n, from) = self.recv_once(&mut tmp)?;
+                if peer.is_some_and(|p| p != from) { Err(WOULD_BLOCK) } else { Ok((n, from)) }
+            })?;
+            tmp.truncate(n);
+            *st = Some((tmp, from));
+        }
+        let (d, from) = st.as_ref().unwrap();
+        let n = buf.len().min(d.len());
+        buf[..n].copy_from_slice(&d[..n]);
+        Ok((n, SocketAddr::V4(*from)))
     }
 
     pub fn send_to(&self, data: &[u8], to: &SocketAddr) -> io::Result<usize> {
@@ -675,8 +725,8 @@ impl UdpSocket {
         self.recv_from(buf).map(|(n, _)| n)
     }
 
-    pub fn peek(&self, _: &mut [u8]) -> io::Result<usize> {
-        unsupported()
+    pub fn peek(&self, buf: &mut [u8]) -> io::Result<usize> {
+        self.peek_from(buf).map(|(n, _)| n)
     }
 
     pub fn send(&self, data: &[u8]) -> io::Result<usize> {

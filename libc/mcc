@@ -1,0 +1,35 @@
+#!/bin/bash
+# Compile and link a C program for MetalliumOS:   libc/mcc [-O2 ...] prog.c [more.c ...] -o prog      (after libc/build-libc.sh)
+# With -c, just compile. The program gets picolibc's C library, its math, and the POSIX layer over std (files, time, memory, ...), and starts at `main`.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+B="$HERE/build"
+GI="$(aarch64-linux-gnu-gcc -print-file-name=include)"
+CFLAGS=(-nostdinc -isystem "$GI" -isystem "$HERE/include" -isystem "$B/install/include" -ffreestanding -fPIC -mstrict-align -mno-outline-atomics -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -Wall -D_GNU_SOURCE)
+compile_only=0; out=""; args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -c) compile_only=1; args+=("$1") ;;
+        -o) out="$2"; shift ;;
+        *) args+=("$1") ;;
+    esac
+    shift
+done
+if [ $compile_only = 1 ]; then
+    exec aarch64-linux-gnu-gcc "${CFLAGS[@]}" "${args[@]}" ${out:+-o "$out"}
+fi
+[ -n "$out" ] || out=a.out
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+objs=(); libs=()
+for a in "${args[@]}"; do
+    case "$a" in
+        *.c) o="$tmp/$(basename "$a" .c).o"; aarch64-linux-gnu-gcc "${CFLAGS[@]}" -c "$a" -o "$o"; objs+=("$o") ;;
+        *.o) objs+=("$a") ;;
+        -l*|-L*) ;;   # (the C library and libm are always linked)
+        -O*|-g*|-W*|-std=*|-D*|-I*|-f*|-m*) ;;  # (compile flags: handled below when compiling)
+        *) echo "mcc: what is $a?" >&2; exit 2 ;;
+    esac
+done
+RUSTLLD="$(ls ~/.rustup/toolchains/metallium/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld)"
+"$RUSTLLD" -flavor gnu -pie --no-dynamic-linker -z norelro --fix-cortex-a53-843419 --gc-sections --wrap=main -T "$B/program.ld" \
+    "${objs[@]}" --start-group "$HERE/shim/target/aarch64-unknown-metallium/release/libmetallium_libc.a" "$B/libc.a" --end-group -o "$out"

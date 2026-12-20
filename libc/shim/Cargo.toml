@@ -1,0 +1,19 @@
+# The POSIX layer under the C library: what picolibc asks the operating system for (files, time, memory, locks, the program's start), written over std
+# so that C programs share the std port's file service, network and threads. Built as a static library by scripts/cargo-metallium.sh (libc/build-libc.sh).
+[package]
+name = "metallium-libc"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+# (a panic cannot cross the C ABI: the functions here abort on one)
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

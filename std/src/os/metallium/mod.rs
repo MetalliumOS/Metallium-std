@@ -19,6 +19,25 @@ pub fn arg_block() -> (usize, usize) {
     (b.as_ptr().expose_provenance(), b.len())
 }
 
+/// Sleep while `*word == expected`, until `futex_wake` on it or `timeout` (rounded up to the kernel's 10 ms ticks) passes. False: the time ran out. (A wake that
+/// comes first, or a word that already differs, gives true; the caller looks at the word again, as with any futex.)
+#[unstable(feature = "metallium_ext", issue = "none")]
+pub fn futex_wait(word: &crate::sync::atomic::AtomicU32, expected: u32, timeout: Option<crate::time::Duration>) -> bool {
+    use crate::sys::abi;
+    let ticks = match timeout {
+        None => 0,
+        Some(d) => (d.as_nanos().div_ceil(10_000_000) as u64).max(1),
+    };
+    abi::wait_word(word, expected, ticks) != abi::E_TIMEDOUT
+}
+
+/// Wake up to `count` threads sleeping in `futex_wait` on `word`.
+#[unstable(feature = "metallium_ext", issue = "none")]
+pub fn futex_wake(word: &crate::sync::atomic::AtomicU32, count: u32) {
+    use crate::sys::abi;
+    abi::wake_word(word, count as u64);
+}
+
 /// A prelude for conveniently writing platform-specific code.
 #[unstable(feature = "metallium_ext", issue = "none")]
 pub mod prelude {

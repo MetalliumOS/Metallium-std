@@ -1,1 +1,4 @@
+apps/target/
+libc/build/
+programs/target/
 target/
