@@ -112,6 +112,34 @@ fn check_panics() -> Line {
     }
 }
 
+/// Sound through `std::os::metallium::audio`: a short tone at 22.05 kHz mono, as bytes through `io::Write`, played to the end.
+fn check_audio() -> Line {
+    use std::io::Write;
+    use std::os::metallium::audio::AudioStream;
+    let t0 = Instant::now();
+    let mut stream = match AudioStream::open(22_050, 1) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => return Line { name: "Sound", summary: "no sound service on this machine".into(), ok: true },
+        Err(e) => return Line { name: "Sound", summary: format!("could not open a stream: {e}"), ok: false },
+    };
+    // 300 ms of 660 Hz (a triangle wave), faded in and out
+    let n = 22_050 * 3 / 10;
+    let mut bytes = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let ph = (i as u64 * 660 * 65_536 / 22_050) as u32 & 0xFFFF;
+        let tri = if ph < 0x8000 { ph as i32 * 2 - 0x8000 } else { 0x17FFF - ph as i32 * 2 };
+        let fade = (i.min(n - 1 - i).min(220) * 1000 / 220) as i32;
+        bytes.extend_from_slice(&((tri * 4 / 10 * fade / 1000) as i16).to_le_bytes());
+    }
+    let wrote = stream.write_all(&bytes).and_then(|_| stream.flush());
+    let denied = std::os::metallium::audio::set_master_volume(50).err().map(|e| e.kind());
+    Line {
+        name: "Sound",
+        summary: format!("{} bytes played, underruns {}, the system volume is not ours to set: {:?}, {:?}", bytes.len(), stream.underruns(), denied, t0.elapsed()),
+        ok: wrote.is_ok() && denied == Some(std::io::ErrorKind::PermissionDenied),
+    }
+}
+
 /// A check that panics is a failed check, not a dead app.
 fn guarded(name: &'static str, f: fn() -> Line) -> Line {
     std::panic::catch_unwind(f).unwrap_or_else(|_| Line { name, summary: "the check panicked".into(), ok: false })
@@ -124,6 +152,7 @@ fn run_checks() -> Vec<Line> {
         guarded("Clock", check_time),
         guarded("Collections", check_collections),
         guarded("Panics", check_panics),
+        guarded("Sound", check_audio),
     ]
 }
 

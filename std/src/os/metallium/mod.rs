@@ -2,6 +2,7 @@
 #![unstable(feature = "metallium_ext", issue = "none")]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod audio;
 pub mod ffi;
 pub mod process;
 
