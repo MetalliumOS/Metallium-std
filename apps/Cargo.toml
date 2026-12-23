@@ -18,6 +18,8 @@ metallium-draw = { git = "https://github.com/MetalliumOS/Metallium-graphics", re
 # (the kernel repository's copies, as the desktop's Makefile does it: one `metallium-programs` for the whole build)
 [patch."https://github.com/MetalliumOS/Metallium-kernel"]
 metallium-programs = { path = "../../Metallium-kernel/programs" }
+# (the type scale the desktop draws with: without it the program measures text with the old, smaller faces of the pinned revision, and its rows, title and button labels sit wrong)
+metallium-gfx = { path = "../../Metallium-kernel/libs/metallium-gfx" }
 
 [profile.release]
 panic = "unwind"

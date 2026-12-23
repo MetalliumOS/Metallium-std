@@ -455,7 +455,6 @@ version = "0.1.0"
 [[package]]
 name = "metallium-gfx"
 version = "0.1.0"
-source = "git+https://github.com/MetalliumOS/Metallium-kernel?rev=a1fab94#a1fab948e6238811b68b25578af4bcb3d6d2583c"
 
 [[package]]
 name = "metallium-loader"

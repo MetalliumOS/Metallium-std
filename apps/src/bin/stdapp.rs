@@ -135,7 +135,7 @@ fn check_audio() -> Line {
     let denied = std::os::metallium::audio::set_master_volume(50).err().map(|e| e.kind());
     Line {
         name: "Sound",
-        summary: format!("{} bytes played, underruns {}, the system volume is not ours to set: {:?}, {:?}", bytes.len(), stream.underruns(), denied, t0.elapsed()),
+        summary: format!("{} bytes played, {} underruns, volume refused: {}, {:?}", bytes.len(), stream.underruns(), denied == Some(std::io::ErrorKind::PermissionDenied), t0.elapsed()),
         ok: wrote.is_ok() && denied == Some(std::io::ErrorKind::PermissionDenied),
     }
 }
