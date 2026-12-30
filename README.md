@@ -41,6 +41,7 @@ as `NAME.pie`). The kernel repository's `make programs` builds `programs/` here 
 | `std::process::Command`, `Child`, `output`, `status`, `kill`, `try_wait` | the program's image read from a file (`PATH`, else `/system/bin` and `/data/bin`), loaded by the kernel repository's loader (copied into std: `scripts/vendor-loader.py`) and started with `SPAWN`; needs the right to start programs (slot 6) |
 | `Stdio::piped`, `null`, files, one child's output into another's input, `std::io::pipe` | in-memory pipes; a child's redirected streams are an endpoint this program serves (slot 5 makes it), whenever it reads, writes or waits |
 | `std::os::metallium::process::CommandExt` | what the child may hold: heap, threads, budget, class, file and network access, capabilities |
+| `std::os::metallium::audio` | `AudioStream` (16-bit PCM written with `io::Write`) through the audio service (slot 14), and the system volume |
 | `process::exit`, `abort` | `EXIT` |
 | OS error numbers | the kernel's (`io::Error` names them) |
 
@@ -74,6 +75,8 @@ script keeps in the image (about a third more code and read-only data; a panic c
 - `std/`: the new files of std's source (`src/sys/*/metallium.rs`, `src/sys/pal/metallium/`, `src/os/metallium/`)
 - `scripts/patch-std.py`: the places in std's source that choose an implementation by OS (every edit must apply exactly once)
 - `programs/`: programs built against std (`stdcheck`: the port's end-to-end check)
+- `apps/`: applications built against std and the window toolkit (`stdapp`); the kernel repository's `make desktop-programs` puts them in the image
+- `libc/`: the C library (see `libc/README.md`)
 - `examples/hello-std/`: the smallest example
 
 ## Licence
