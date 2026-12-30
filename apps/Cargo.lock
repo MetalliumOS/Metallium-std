@@ -437,12 +437,12 @@ dependencies = [
 [[package]]
 name = "metallium-draw"
 version = "0.1.0"
-source = "git+https://github.com/MetalliumOS/Metallium-graphics?rev=a9ef9fd#a9ef9fd6117423343d273a76e4980fcc8f388a8a"
+source = "git+https://github.com/MetalliumOS/Metallium-graphics?rev=4bde614#4bde614de1003ff9f1751582ba5ceb8649f19bba"
 
 [[package]]
 name = "metallium-draw-soft"
 version = "0.1.0"
-source = "git+https://github.com/MetalliumOS/Metallium-graphics?rev=a9ef9fd#a9ef9fd6117423343d273a76e4980fcc8f388a8a"
+source = "git+https://github.com/MetalliumOS/Metallium-graphics?rev=4bde614#4bde614de1003ff9f1751582ba5ceb8649f19bba"
 dependencies = [
  "metallium-draw",
  "metallium-gfx",
