@@ -472,6 +472,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "metallium-net-client"
+version = "0.1.0"
+
+[[package]]
 name = "metallium-programs"
 version = "0.1.0"
 dependencies = [
@@ -479,6 +483,7 @@ dependencies = [
  "metallium-http",
  "metallium-loader",
  "metallium-map",
+ "metallium-net-client",
  "metallium-tls",
 ]
 
