@@ -437,12 +437,10 @@ dependencies = [
 [[package]]
 name = "metallium-draw"
 version = "0.1.0"
-source = "git+https://github.com/MetalliumOS/Metallium-graphics?rev=4bde614#4bde614de1003ff9f1751582ba5ceb8649f19bba"
 
 [[package]]
 name = "metallium-draw-soft"
 version = "0.1.0"
-source = "git+https://github.com/MetalliumOS/Metallium-graphics?rev=4bde614#4bde614de1003ff9f1751582ba5ceb8649f19bba"
 dependencies = [
  "metallium-draw",
  "metallium-gfx",
@@ -1060,3 +1058,11 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+
+[[patch.unused]]
+name = "metallium-glass"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "metallium-surface"
+version = "0.1.0"
